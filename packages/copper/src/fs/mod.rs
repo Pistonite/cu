@@ -15,5 +15,3 @@ pub use write::*;
 mod walk2;
 pub use walk2::*;
 pub mod bin;
-
-pub use filetime::FileTime as Time;
