@@ -1,6 +1,6 @@
+use std::fs::FileTimes;
 use std::path::{Path, PathBuf};
-
-use super::Time;
+use std::time::SystemTime;
 
 use crate::pre::*;
 
@@ -91,14 +91,17 @@ fn copy_impl(from: &Path, to: &Path) -> crate::Result<u64> {
 
 /// Get the modified time for a file.
 ///
-/// If the file doesn't exist, None is returned
+/// If the file doesn't exist, `None` is returned
 #[inline(always)]
-pub fn get_mtime(path: impl AsRef<Path>) -> crate::Result<Option<Time>> {
+pub fn get_mtime(path: impl AsRef<Path>) -> crate::Result<Option<SystemTime>> {
     get_mtime_impl(path.as_ref())
 }
-fn get_mtime_impl(path: &Path) -> crate::Result<Option<Time>> {
+fn get_mtime_impl(path: &Path) -> crate::Result<Option<SystemTime>> {
     match path.metadata() {
-        Ok(meta) => Ok(Some(Time::from_last_modification_time(&meta))),
+        Ok(meta) => Ok(Some(cu::check!(
+            meta.modified(),
+            "modification time is not supported on this platform"
+        )?)),
         Err(e) => {
             if !path.exists() {
                 return Ok(None);
@@ -114,12 +117,12 @@ fn get_mtime_impl(path: &Path) -> crate::Result<Option<Time>> {
 
 /// Set the modified time for a file
 #[inline(always)]
-pub fn set_mtime(path: impl AsRef<Path>, time: Time) -> crate::Result<()> {
+pub fn set_mtime(path: impl AsRef<Path>, time: SystemTime) -> crate::Result<()> {
     set_mtime_impl(path.as_ref(), time)
 }
-fn set_mtime_impl(path: &Path, time: Time) -> crate::Result<()> {
+fn set_mtime_impl(path: &Path, time: SystemTime) -> crate::Result<()> {
     crate::check!(
-        filetime::set_file_mtime(path, time),
+        std::fs::set_times(path, FileTimes::new().set_modified(time)),
         "failed to set modification time for '{}'",
         path.display()
     )
