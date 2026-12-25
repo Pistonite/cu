@@ -9,8 +9,7 @@ use crate::co::{AbortHandle, Handle, co_util, runtime};
 /// - If `capacity > 0`, then the pool will be created
 ///   with literally that number of permits (concurrency) available.
 /// - If `capacity = 0`, then the pool will be created
-///   with the number of logical processors on the system
-///   using the `num_cpus` crate, minimum 1.
+///   with the number of logical processors on the system, minimum 1.
 /// - if `capacity < 0`, then the pool will be created
 ///   with the number of logical processors on the system,
 ///   minus the specified amount, and minimum 1.
@@ -21,7 +20,9 @@ pub fn pool(capacity: isize) -> Pool {
     match capacity {
         1.. => Pool::new(capacity as usize),
         c => {
-            let n = num_cpus::get();
+            let n: usize = std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1);
             let n = n.saturating_sub(-c as usize).max(1);
             Pool::new(n)
         }
@@ -115,34 +116,13 @@ impl Pool {
 
 /// Create a set of handles, that can be joined concurrently.
 ///
-/// Typically, you would spawn the tasks and collect the handles in a `Vec`,
-/// and convert it to a set with this function. Later, you can use [`Set::extend`]
-/// to add more handles.
-pub fn set<T: Send + 'static, I: IntoIterator<Item = Handle<T>>>(iter: I) -> Set<T> {
-    let mut set = Set::new();
-    set.extend(iter);
-    set
-}
-
-/// Create a set of handles, that can be joined concurrently.
-///
-/// The input handles are allowed to contain errors. Those errors
-/// will be collected and returned along with the set in an `Err`.
-/// If there are no errors, `Ok` is returned.
-///
-/// Typically, you would spawn the tasks and collect the handles in a `Vec`,
-/// and convert it to a set with this function. Later, you can use [`Set::extend`]
-/// to add more handles.
-pub fn set_flatten<T: Send + 'static, E, I: IntoIterator<Item = Result<Handle<T>, E>>>(
-    iter: I,
-) -> Result<Set<T>, (Set<T>, Vec<E>)> {
-    let mut set = Set::new();
-    let errors = set.extend_flatten(iter);
-    if errors.is_empty() {
-        Ok(set)
-    } else {
-        Err((set, errors))
-    }
+/// An optional capacity can be used when the number of handles to add is known,
+/// to optimize allocation.
+pub fn set<T: Send + 'static>(capacity: Option<usize>) -> Set<T> {
+    Set::new(match capacity {
+        Some(x) => Vec::with_capacity(x),
+        None => Vec::new(),
+    })
 }
 
 /// A set of [`Handle`]s that can be joined concurrently.
@@ -163,10 +143,11 @@ impl<T> Drop for Set<T> {
     }
 }
 impl<T: Send + 'static> Set<T> {
-    fn new() -> Self {
+    #[inline(always)]
+    fn new(initial_alloc_abort_handles: Vec<Weak<AbortHandle>>) -> Self {
         Self {
             join_set: tokio::task::JoinSet::new(),
-            abort_handles: Vec::new(),
+            abort_handles: initial_alloc_abort_handles,
         }
     }
 
@@ -194,27 +175,6 @@ impl<T: Send + 'static> Set<T> {
         for handle in iter {
             self.add_internal(handle);
         }
-    }
-
-    /// Add multiple handles to the set, from a set of results, the errors are collected
-    /// and returned.
-    ///
-    /// The handles will become not abortable, but dropping the Set will
-    /// abort all handles.
-    pub fn extend_flatten<E, I: IntoIterator<Item = Result<Handle<T>, E>>>(
-        &mut self,
-        iter: I,
-    ) -> Vec<E> {
-        let iter = iter.into_iter();
-        let mut errors = vec![];
-        self.gc_handles(iter.size_hint().1);
-        for handle in iter {
-            match handle {
-                Ok(handle) => self.add_internal(handle),
-                Err(e) => errors.push(e),
-            }
-        }
-        errors
     }
 
     fn add_internal(&mut self, handle: Handle<T>) {
