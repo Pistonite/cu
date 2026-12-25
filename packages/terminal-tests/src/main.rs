@@ -162,7 +162,7 @@ async fn run_test_targets(targets: Vec<TestTarget>, update: bool) -> cu::Result<
         .spawn();
     // build one at a time
     let build_pool = cu::co::pool(1);
-    let mut build_handles = Vec::with_capacity(targets.len());
+    let mut build_set = cu::co::set(Some(targets.len()));
     let mut total_tests = 0;
     for target in &targets {
         total_tests += target.test_cases.len();
@@ -195,7 +195,7 @@ async fn run_test_targets(targets: Vec<TestTarget>, update: bool) -> cu::Result<
             cu::progress!(build_bar += 1);
             cu::Ok(example_name)
         });
-        build_handles.push(handle);
+        build_set.add(handle);
     }
     drop(build_bar);
 
@@ -205,8 +205,7 @@ async fn run_test_targets(targets: Vec<TestTarget>, update: bool) -> cu::Result<
         .eta(false)
         .spawn();
     let test_pool = cu::co::pool(-2);
-    let mut test_handles = Vec::with_capacity(total_tests);
-    let mut build_set = cu::co::set(build_handles);
+    let mut test_set = cu::co::set(Some(total_tests));
     while let Some(result) = build_set.next().await {
         let example_name = result??;
         let target = cu::check!(
@@ -261,11 +260,10 @@ async fn run_test_targets(targets: Vec<TestTarget>, update: bool) -> cu::Result<
                 cu::progress!(test_bar += 1);
                 cu::Ok((example_name, command, index, output))
             });
-            test_handles.push(handle);
+            test_set.add(handle);
         }
     }
 
-    let mut test_set = cu::co::set(test_handles);
     let mut failures = vec![];
     while let Some(result) = test_set.next().await {
         let (example_name, command, index, output) = result??;

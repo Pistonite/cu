@@ -82,7 +82,7 @@ pub use runtime::spawn_blocking;
 pub use runtime::{run, spawn};
 
 mod pool;
-pub use pool::{Pool, Set, pool, set, set_flatten};
+pub use pool::{Pool, Set, pool, set};
 
 mod handle;
 pub use handle::{AbortHandle, Handle, RobustAbortHandle, RobustHandle};
